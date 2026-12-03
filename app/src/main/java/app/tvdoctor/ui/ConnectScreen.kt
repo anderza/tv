@@ -1,6 +1,10 @@
 package app.tvdoctor.ui
 
+import android.app.AlertDialog
+import android.text.InputFilter
 import android.text.InputType
+import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import app.tvdoctor.MainActivity
 import app.tvdoctor.Screen
@@ -18,7 +22,22 @@ class ConnectScreen(private val a: MainActivity) : Screen {
         sub("Оптимизация Android TV и ТВ-приставок по Wi‑Fi: лишние приложения, реклама, тормоза, слежка.")
 
         card {
-            h2("1. Подготовьте телевизор")
+            h2("Подключение по коду")
+            sub("На ТВ включите «Для разработчиков → Беспроводная отладка». Телефон и телевизор должны быть в одной сети.")
+            val host = input("IP телевизора", a.prefs.getString("wirelessHost", a.prefs.getString("host", "")) ?: "",
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+            val port = input("Порт подключения", a.prefs.getString("wirelessPort", "") ?: "", InputType.TYPE_CLASS_NUMBER)
+            sub("Порт подключения указан на главном экране «Беспроводная отладка» рядом с IP. Порт в окне с кодом обычно другой.")
+            button("Запросить сопряжение по коду", Kind.PRIMARY) {
+                pairingDialog(host)
+            }
+            button("Подключиться после сопряжения") {
+                connect(host.text.toString(), port.text.toString(), wireless = true)
+            }
+        }
+
+        card {
+            h2("ADB по сети · порт 5555")
             sub(
                 "• Настройки → Об устройстве (Система → Об устройстве) → 7 раз нажмите «Сборка», чтобы включить режим разработчика.\n" +
                     "• Настройки → Для разработчиков → включите «Отладка по USB» (и «Отладка по сети», если такой пункт есть).\n" +
@@ -29,7 +48,7 @@ class ConnectScreen(private val a: MainActivity) : Screen {
         }
 
         card {
-            h2("2. Подключение")
+            h2("Прямое подключение")
             val ip = input("IP телевизора, например 192.168.1.50", a.prefs.getString("host", "") ?: "",
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, top = 10)
             val port = input("Порт", a.prefs.getInt("port", 5555).toString(), InputType.TYPE_CLASS_NUMBER)
@@ -47,29 +66,69 @@ class ConnectScreen(private val a: MainActivity) : Screen {
         }
 
         card {
-            h2("3. Подтвердите на телевизоре")
+            h2("Подтвердите прямое подключение на ТВ")
             sub("На экране ТВ появится «Разрешить отладку?». Отметьте «Всегда разрешать с этого компьютера» и нажмите «ОК».", top = 6)
         }
 
         card {
             h2("Если не подключается")
             sub(
-                "• На новых Google TV вместо «Отладки по сети» бывает только «Беспроводная отладка» с кодом сопряжения. " +
-                    "Один раз подключитесь с компьютера: adb pair IP:порт, затем adb connect IP:порт и adb tcpip 5555 — после этого приложение подключится на порт 5555 (до перезагрузки ТВ).\n" +
-                    "• Проверьте, что VPN на телефоне выключен.\n" +
+                "• Проверьте, что VPN на телефоне выключен.\n" +
                     "• Перезагрузите телевизор и повторите.",
                 top = 6,
             )
         }
     }
 
-    private fun connect(hostRaw: String, portRaw: String) {
+    private fun pairingDialog(wirelessHost: EditText) {
+        val fields = vertical(a, 14)
+        fields.sub("На телевизоре откройте «Беспроводная отладка → Сопряжение устройства с помощью кода». Оставьте это окно открытым.")
+        val ip = fields.input("IP, показанный рядом с кодом", wirelessHost.text.toString(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        val pairPort = fields.input("Порт из окна с кодом", type = InputType.TYPE_CLASS_NUMBER)
+        val code = fields.input("Код из 6 цифр", type = InputType.TYPE_CLASS_NUMBER).apply {
+            filters = arrayOf(InputFilter.LengthFilter(6))
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val dialog = AlertDialog.Builder(a).setTitle("Сопряжение с телевизором")
+            .setView(ScrollView(a).apply { addView(fields) })
+            .setPositiveButton("Сопрячь", null).setNegativeButton("Отмена", null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val host = ip.text.toString().trim()
+            val port = parsePort(pairPort.text.toString())
+            val pin = code.text.toString()
+            when {
+                host.isEmpty() -> ip.error = "Введите IP телевизора"
+                port == null -> pairPort.error = "Введите порт от 1 до 65535"
+                pin.length != 6 || pin.any { it !in '0'..'9' } -> code.error = "Введите 6 цифр с экрана ТВ"
+                else -> {
+                    dialog.dismiss()
+                    a.work("Выполняю сопряжение с телевизором…", {
+                        try {
+                            a.adb.pair(host, port, pin)
+                        } catch (e: Exception) {
+                            throw java.io.IOException("Проверьте IP, порт и код в открытом окне на ТВ. Если срок кода истёк, откройте окно заново.", e)
+                        }
+                    }) {
+                        wirelessHost.setText(host)
+                        a.prefs.edit().putString("wirelessHost", host).apply()
+                        a.toast("Сопряжение выполнено. Введите порт с главного экрана беспроводной отладки и нажмите «Подключиться после сопряжения».")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun parsePort(raw: String): Int? = raw.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+
+    private fun connect(hostRaw: String, portRaw: String, wireless: Boolean = false) {
         val host = hostRaw.trim()
-        val port = portRaw.trim().toIntOrNull() ?: 5555
         if (host.isEmpty()) { a.toast("Введите IP телевизора"); return }
-        a.work("Подключаюсь к $host:$port…\n\nЕсли на телевизоре появилось окно «Разрешить отладку?» — отметьте «Всегда разрешать» и нажмите ОК.", {
-            a.adb.connect(host, port)
-        }) { a.onConnected() }
+        val port = parsePort(portRaw.ifBlank { if (wireless) "" else "5555" })
+        if (port == null) { a.toast("Введите порт от 1 до 65535"); return }
+        val message = if (wireless) "Подключаюсь по беспроводной отладке…"
+        else "Подключаюсь к $host:$port… Если ТВ запросит разрешение на отладку, нажмите ОК."
+        a.work(message, { a.adb.connect(host, port, wireless) }) { a.onConnected() }
     }
 
     private fun scan() {

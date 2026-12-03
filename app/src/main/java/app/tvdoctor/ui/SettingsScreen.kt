@@ -25,6 +25,11 @@ class SettingsScreen(private val a: MainActivity) : Screen {
         val s = a.snapshot ?: return@reset
 
         card {
+            h2("Реклама и Google")
+            button("Управление пакетами и Google Play", Kind.PRIMARY) { a.go("google") }
+        }
+
+        card {
             h2("Скорость анимаций")
             val (w, t, an) = s.animationScales
             sub("Сейчас: окна ${w.ifEmpty { "1" }}, переходы ${t.ifEmpty { "1" }}, аниматор ${an.ifEmpty { "1" }}. Меньше — интерфейс отзывчивее.", top = 4)

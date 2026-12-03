@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -26,6 +27,7 @@ import app.tvdoctor.core.Snapshot
 import app.tvdoctor.ui.AppSheet
 import app.tvdoctor.ui.AppsScreen
 import app.tvdoctor.ui.ConnectScreen
+import app.tvdoctor.ui.GoogleScreen
 import app.tvdoctor.ui.MoreScreen
 import app.tvdoctor.ui.Pal
 import app.tvdoctor.ui.PrivacyScreen
@@ -113,6 +115,14 @@ class MainActivity : Activity() {
         showPreviousCrash()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        screens.remove("remote")
+        if (current == "remote" && adb.isConnected && ::content.isInitialized && content.isAttachedToWindow) {
+            go("remote")
+        }
+    }
+
     private val crashFile get() = java.io.File(filesDir, "last_crash.txt")
 
     /** If the app ever crashes, keep the stack trace and show it on the next start so it can be reported. */
@@ -143,12 +153,18 @@ class MainActivity : Activity() {
     }
 
     fun onConnected() {
-        prefs.edit().putString("host", adb.host).putInt("port", adb.port).apply()
-        val recent = (listOf("${adb.host}:${adb.port}") + (prefs.getString("recent", "") ?: "").split(',')).filter { it.isNotBlank() }.distinct().take(6)
-        prefs.edit().putString("recent", recent.joinToString(",")).apply()
+        if (adb.wireless) {
+            prefs.edit().putString("wirelessHost", adb.host).putString("wirelessPort", adb.port.toString()).apply()
+        } else {
+            val recent = (listOf("${adb.host}:${adb.port}") + (prefs.getString("recent", "") ?: "").split(','))
+                .filter { it.isNotBlank() }.distinct().take(6)
+            prefs.edit().putString("host", adb.host).putInt("port", adb.port)
+                .putString("recent", recent.joinToString(",")).apply()
+        }
         snapshot = null
         AppState.lastPrivacy = null
         showMain()
+        if (current == "remote") return
         loadSnapshot { (screens["scan"] as? ScanScreen)?.render() }
     }
 
@@ -222,6 +238,7 @@ class MainActivity : Activity() {
                 "remote" -> RemoteScreen(this)
                 "privacy" -> PrivacyScreen(this)
                 "settings" -> SettingsScreen(this)
+                "google" -> GoogleScreen(this)
                 "more" -> MoreScreen(this)
                 else -> ScanScreen(this)
             }
@@ -230,7 +247,7 @@ class MainActivity : Activity() {
         (s.view.parent as? android.view.ViewGroup)?.removeView(s.view)
         content.addView(s.view, FrameLayout.LayoutParams(MATCH, MATCH))
         navButtons.forEach { (k, b) ->
-            val sel = k == id
+            val sel = k == id || (id == "google" && k == "settings")
             b.background = rounded(this, if (sel) Pal.ACCENT_DARK else Color.TRANSPARENT, 10)
             b.setTextColor(if (sel) Pal.ACCENT else Pal.SUB)
             b.setTypeface(Typeface.DEFAULT, if (sel) Typeface.BOLD else Typeface.NORMAL)
@@ -244,7 +261,9 @@ class MainActivity : Activity() {
     @Deprecated("framework API")
     override fun onBackPressed() {
         if (busy.visibility == View.VISIBLE) return
-        if (adb.isConnected && ::content.isInitialized && current != "scan") go("scan") else super.onBackPressed()
+        if (adb.isConnected && ::content.isInitialized && current != "scan") {
+            go(if (current == "google") "settings" else "scan")
+        } else super.onBackPressed()
     }
 
     // ---------- background work ----------
@@ -270,13 +289,16 @@ class MainActivity : Activity() {
 
     fun showError(e: Throwable) {
         val chain = generateSequence(e) { it.cause }.take(6).toList()
-        val main = ConnectScreen.explain(chain.firstOrNull { it is dadb.AdbException } ?: chain.last())
+        val main = ConnectScreen.explain(chain.firstOrNull { it is dadb.AdbException } ?: e)
         val details = chain.joinToString("\n← ") { "${it.javaClass.simpleName}: ${it.message ?: ""}" }
         android.util.Log.e("TVDoctor", "error", e)
         AlertDialog.Builder(this).setTitle("Ошибка")
             .setMessage("$main\n\nПодробности (пришлите разработчику):\n$details")
             .setPositiveButton("OK", null).show()
-        if (!adb.isConnected && ::content.isInitialized) toast("Соединение с ТВ потеряно")
+        if (!adb.isConnected && ::content.isInitialized && content.isAttachedToWindow) {
+            toast("Соединение с ТВ потеряно")
+            showConnect()
+        }
     }
 
     fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()

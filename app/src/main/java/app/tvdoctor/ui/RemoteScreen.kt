@@ -1,92 +1,132 @@
 package app.tvdoctor.ui
 
+import android.app.AlertDialog
+import android.content.res.Configuration
+import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.TextView
 import app.tvdoctor.MainActivity
 import app.tvdoctor.Screen
 
-/** Виртуальный пульт: каждая кнопка sends `input keyevent` на телевизор. */
 class RemoteScreen(private val a: MainActivity) : Screen {
+    private val landscape = a.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    private lateinit var status: TextView
-    private lateinit var field: TextView
+    override val view: View = LinearLayout(a).apply {
+        orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        setPadding(a.dp(6), a.dp(4), a.dp(6), a.dp(4))
 
-    private fun key(code: Int) = send("input keyevent $code")
+        section(if (landscape) 1f else 5f) {
+            row {
+                key("⏻", 26, "Питание", Kind.DANGER)
+                key("Домой", 3)
+                key("Вход", 178, "Источник сигнала")
+            }
+            row {
+                key("Громк. +", 24, "Громче")
+                key("▲", 19, "Вверх")
+                key("Канал +", 166, "Следующий канал")
+            }
+            row {
+                key("◀", 21, "Влево")
+                key("OK", 23, kind = Kind.PRIMARY)
+                key("▶", 22, "Вправо")
+            }
+            row {
+                key("Громк. −", 25, "Тише")
+                key("▼", 20, "Вниз")
+                key("Канал −", 167, "Предыдущий канал")
+            }
+            row {
+                key("Назад", 4)
+                key("Без звука", 164)
+                key("Меню", 82)
+            }
+        }
 
-    private fun send(cmd: String) {
-        if (!a.adb.isConnected) { a.toast("Сначала подключитесь к телевизору"); return }
-        a.work(null, { a.adb.run(cmd) }) { r ->
-            if (r.looksFailed) a.toast("ТВ не принял команду: " + (r.all.lines().firstOrNull { it.isNotBlank() } ?: "ошибка"))
+        section(if (landscape) 1f else 4f) {
+            row {
+                key("⏮", 88, "Предыдущий")
+                key("⏪", 89, "Перемотка назад")
+                key("⏯", 85, "Пуск или пауза")
+                key("⏩", 90, "Перемотка вперёд")
+                key("⏭", 87, "Следующий")
+                key("⏹", 86, "Стоп")
+            }
+            row {
+                key("Поиск", 84)
+                key("Голос", 231, "Голосовой поиск")
+                control("Текст", "Ввести текст на телевизоре") { showTextInput() }
+            }
+            row { for (digit in 1..5) key(digit.toString(), 7 + digit) }
+            row { for (digit in listOf(6, 7, 8, 9, 0)) key(digit.toString(), 7 + digit) }
         }
     }
 
-    private fun LinearLayout.pad(label: String, code: Int, h: Int = 54, kind: Kind = Kind.NORMAL) {
-        add(makeButton(context, label, kind) { key(code) }, w = 0, h = context.dp(h), weight = 1f, start = 3, end = 3)
+    private fun LinearLayout.section(weight: Float, block: LinearLayout.() -> Unit) {
+        val panel = vertical(a, 3).apply { background = rounded(a, Pal.SURFACE, 16) }
+        add(
+            panel, w = if (landscape) 0 else MATCH, h = if (landscape) MATCH else 0,
+            weight = weight, start = 2, end = 2, top = 2, bottom = 2,
+        )
+        panel.block()
     }
 
-    private fun LinearLayout.gap() {
-        add(View(context), w = 0, weight = 1f, start = 3, end = 3)
+    private fun LinearLayout.row(block: LinearLayout.() -> Unit) {
+        add(LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }, h = 0, weight = 1f).block()
     }
 
-    override val view: View = android.widget.ScrollView(a).apply {
-        isFillViewport = true
-        val col = vertical(context, 14)
-        col.text("Пульт ДУ", 17f, bold = true)
-        status = col.text("", 12.5f, Pal.SUB, top = 4)
+    private fun LinearLayout.key(label: String, code: Int, description: String = label, kind: Kind = Kind.NORMAL) {
+        control(label, description, kind) { send("input keyevent $code") }
+    }
 
-        col.hbox(top = 12) {
-            pad("⏻", 26, kind = Kind.DANGER)
-            pad("🏠 Домой", 3)
-            pad("🔍 Поиск", 84)
+    private fun LinearLayout.control(label: String, description: String, kind: Kind = Kind.NORMAL, action: () -> Unit) {
+        val button = makeButton(a, label, kind, action).apply {
+            contentDescription = description
+            setSingleLine()
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+            minHeight = 0
+            minimumHeight = 0
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(a.dp(2), 0, a.dp(2), 0)
+            setAutoSizeTextTypeUniformWithConfiguration(9, 18, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         }
+        add(button, w = 0, h = MATCH, weight = 1f, start = 2, end = 2, top = 2, bottom = 2)
+    }
 
-        col.hbox(top = 8) { gap(); pad("▲", 19, h = 58); gap() }
-        col.hbox(top = 6) { pad("◀", 21, h = 58); pad("OK", 23, h = 58, kind = Kind.PRIMARY); pad("▶", 22, h = 58) }
-        col.hbox(top = 6) { gap(); pad("▼", 20, h = 58); gap() }
-
-        col.hbox(top = 10) {
-            pad("↩ Назад", 4)
-            pad("☰ Меню", 82)
-            pad("🎤 Голос", 231)
-        }
-        col.hbox(top = 6) {
-            pad("🔉 Тише", 25)
-            pad("🔇", 164)
-            pad("🔊 Громче", 24)
-        }
-        col.hbox(top = 6) {
-            pad("⏮", 88)
-            pad("⏯", 85)
-            pad("⏭", 87)
-        }
-        col.hbox(top = 6) {
-            pad("⏪", 89)
-            pad("⏹", 86)
-            pad("⏩", 90)
-        }
-
-        col.text("Ввод текста", 15f, bold = true, top = 16)
-        col.sub("Наберите здесь — текст появится в поле на телевизоре (например, в поиске YouTube).", top = 2)
-        field = col.input("Текст для телевизора", top = 8)
-        col.button("Отправить текст на ТВ", Kind.PRIMARY, top = 8) {
-            val t = field.text?.toString().orEmpty()
-            if (t.isEmpty()) { a.toast("Сначала введите текст"); return@button }
-            val safe = t.replace("\\", "\\\\").replace("'", "'\\''").replace(" ", "%s")
+    private fun showTextInput() {
+        val panel = vertical(a, 12)
+        val field = panel.input("Текст для телевизора")
+        panel.hbox(top = 6) {
+            key("Стереть на ТВ", 67)
+            key("Enter", 66)
+        }.layoutParams = LinearLayout.LayoutParams(MATCH, a.dp(48)).apply { topMargin = a.dp(6) }
+        val dialog = AlertDialog.Builder(a).setTitle("Ввод текста на ТВ").setView(panel)
+            .setPositiveButton("Отправить", null).setNegativeButton("Закрыть", null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val text = field.text.toString()
+            if (text.isEmpty()) {
+                field.error = "Введите текст"
+                return@setOnClickListener
+            }
+            val safe = text.replace("'", "'\\''").replace(" ", "%s")
             send("input text '$safe'")
+            dialog.dismiss()
         }
-        col.hbox(top = 6) {
-            pad("⌫ Стереть символ", 67)
-            pad("⏎ Enter", 66)
-        }
-        addView(col)
     }
 
-    override fun onShow() {
-        if (::status.isInitialized) {
-            val on = a.adb.isConnected
-            status.text = if (on) "Подключено: ${a.adb.host}:${a.adb.port}" else "Нет подключения к телевизору"
-            status.setTextColor(if (on) Pal.GREEN else Pal.ORANGE)
+    private fun send(command: String) {
+        if (!a.adb.isConnected) {
+            a.toast("Сначала подключитесь к телевизору")
+            return
+        }
+        a.work(null, { a.adb.run(command) }) { result ->
+            if (result.looksFailed) a.toast("ТВ не принял команду: ${result.all.lineSequence().firstOrNull { it.isNotBlank() } ?: "ошибка"}")
         }
     }
 }
